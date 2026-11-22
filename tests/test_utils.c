@@ -1221,6 +1221,92 @@ void test_edit_file_accepts_equivalent_line_endings_and_preserves_crlf(void) {
     snprintf(g_root_dir, sizeof(g_root_dir), "%s", previous_root);
 }
 
+void test_read_file_hash_verifies_edit_for_crlf_and_lf_ranges(void) {
+    const struct {
+        const char *file;
+        int end_line;
+        int include_newline;
+        const char *read_text;
+        const char *replacement;
+        const char *expected;
+    } cases[] = {
+        {"first\r\nsecond\r\nthird\r\n", 2, 0, "second", "SECOND",
+         "first\r\nSECOND\r\nthird\r\n"},
+        {"first\r\nsecond\r\nthird\r\n", 2, 1, "second\r\n", "SECOND\n",
+         "first\r\nSECOND\r\nthird\r\n"},
+        {"first\nsecond\nthird\n", 2, 0, "second", "SECOND",
+         "first\nSECOND\nthird\n"},
+        {"first\nsecond\nthird\n", 2, 1, "second\n", "SECOND\n",
+         "first\nSECOND\nthird\n"},
+        {"first\r\nsecond\r\nthird\r\nfourth\r\n", 3, 0, "second\r\nthird", "SECOND\nTHIRD",
+         "first\r\nSECOND\r\nTHIRD\r\nfourth\r\n"},
+        {"first\r\nsecond", 2, 0, "second", "SECOND", "first\r\nSECOND"},
+        {"first\r\nsecond\r", 2, 0, "second\r", "SECOND\r", "first\r\nSECOND\r"}
+    };
+    char root[] = "/tmp/mcp-read-edit-hash-XXXXXX";
+    TEST_ASSERT_NOT_NULL(mkdtemp(root));
+    char previous_root[MAX_PATH_LENGTH];
+    snprintf(previous_root, sizeof(previous_root), "%s", g_root_dir);
+    snprintf(g_root_dir, sizeof(g_root_dir), "%s", root);
+    char path[MAX_PATH_LENGTH];
+    snprintf(path, sizeof(path), "%s/sample.txt", root);
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        write_stat_fixture(root, "sample.txt", cases[i].file, strlen(cases[i].file));
+        json_object *params = json_object_new_object();
+        json_object_object_add(params, "path", json_object_new_string("/sample.txt"));
+        json_object_object_add(params, "start_line", json_object_new_int(2));
+        json_object_object_add(params, "end_line", json_object_new_int(cases[i].end_line));
+        json_object_object_add(params, "include_line_numbers", json_object_new_boolean(0));
+        json_object_object_add(params, "include_trailing_newline", json_object_new_boolean(cases[i].include_newline));
+        json_object *read_response = call_tool_fixture("read_file", params);
+        assert_tool_outcome(read_response, "complete", 0);
+        json_object *items = json_object_object_get(json_object_object_get(read_response, "result"), "content");
+        json_object *metadata = json_tokener_parse(json_object_get_string(
+            json_object_object_get(json_object_array_get_idx(items, 0), "text")));
+        TEST_ASSERT_NOT_NULL(metadata);
+        json_object *hash = json_object_object_get(metadata, "content_hash");
+        TEST_ASSERT_NOT_NULL(hash);
+        json_object_object_add(params, "old_content_hash", json_object_get(hash));
+        json_object_object_add(params, "new_content", json_object_new_string(cases[i].replacement));
+        json_object *edit_response = call_tool_fixture("edit_file", params);
+        assert_tool_outcome(edit_response, "complete", 0);
+        TEST_ASSERT_EQUAL_STRING(cases[i].read_text, json_object_get_string(
+            json_object_object_get(json_object_array_get_idx(items, 1), "text")));
+        json_object_put(edit_response);
+        json_object_put(metadata);
+        json_object_put(read_response);
+        json_object_put(params);
+
+        FILE *fp = fopen(path, "rb");
+        TEST_ASSERT_NOT_NULL(fp);
+        char actual[128] = {0};
+        TEST_ASSERT_EQUAL_UINT(strlen(cases[i].expected), fread(actual, 1, sizeof(actual), fp));
+        TEST_ASSERT_EQUAL_INT(0, fclose(fp));
+        TEST_ASSERT_EQUAL_STRING(cases[i].expected, actual);
+    }
+
+    char history_path[MAX_PATH_LENGTH];
+    snprintf(history_path, sizeof(history_path), "%s/.history", root);
+    DIR *history = opendir(history_path);
+    TEST_ASSERT_NOT_NULL(history);
+    struct dirent *entry;
+    while ((entry = readdir(history)) != NULL) {
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
+        size_t length = strlen(history_path) + strlen(entry->d_name) + 2;
+        char *artifact = malloc(length);
+        TEST_ASSERT_NOT_NULL(artifact);
+        snprintf(artifact, length, "%s/%s", history_path, entry->d_name);
+        TEST_ASSERT_EQUAL_INT(0, unlink(artifact));
+        free(artifact);
+    }
+    TEST_ASSERT_EQUAL_INT(0, closedir(history));
+    TEST_ASSERT_EQUAL_INT(0, rmdir(history_path));
+    TEST_ASSERT_EQUAL_INT(0, unlink(path));
+    TEST_ASSERT_EQUAL_INT(0, rmdir(root));
+    snprintf(g_root_dir, sizeof(g_root_dir), "%s", previous_root);
+}
+
 /* ==================== SHA-256 テスト ==================== */
 
 void test_sha256_empty(void) {
@@ -1418,6 +1504,7 @@ int main(void) {
     RUN_TEST(test_stat_file_reports_missing_and_permission_as_results);
     RUN_TEST(test_run_cmd_reports_output_exit_path_timeout_and_truncation);
     RUN_TEST(test_edit_file_accepts_equivalent_line_endings_and_preserves_crlf);
+    RUN_TEST(test_read_file_hash_verifies_edit_for_crlf_and_lf_ranges);
     RUN_TEST(test_edit_file_reports_newline_and_partial_line_mismatches);
     RUN_TEST(test_hidden_directories_are_opt_in_for_tree_and_search);
     RUN_TEST(test_search_depth_and_timeout);

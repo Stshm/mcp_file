@@ -687,7 +687,12 @@ char *extract_text_by_line_range(const char *in_text, size_t *out_len, int start
         end = newline + 1;
         line++;
     }
-    if (flag_last_lf == EOB_LINE_BREAK_EXCLUDE && end > start && end[-1] == '\n') end--;
+    if (flag_last_lf == EOB_LINE_BREAK_EXCLUDE && end > start && end[-1] == '\n') {
+        end--;
+        /* Exclude the whole CRLF terminator before callers normalize/hash the
+         * range. Leave standalone CR bytes (without a following LF) intact. */
+        if (end > start && end[-1] == '\r') end--;
+    }
     *out_len = (size_t)(end - start);
     return (char *)start;
 }
