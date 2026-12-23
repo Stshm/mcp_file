@@ -14,7 +14,7 @@
 - JSONファイルに保存するタグの追加、検索、削除。
 - ルートディレクトリ内へのURLダウンロード。
 - タイムアウトと出力上限を指定したコマンド実行。
-- Linuxのuser/mount namespace sandbox、またはWindows AppContainerによる隔離。
+- Linuxのuser/mount/PID namespace sandbox、またはWindows AppContainerによる隔離。
 
 提供するMCPツール:
 
@@ -50,7 +50,7 @@ Cコンパイラー、make、pkg-config、json-cとlibcurlの開発パッケー�
 
 実行ファイルはmcpsv_fileです。
 
-Linuxでは非特権user/mount namespaceを使用します。ディストリビューションやホストのセキュリティ設定が非特権user namespaceを無効にしている場合、サーバーの起動前に管理者によるポリシー設定が必要になることがあります。
+Linuxでは非特権user/mount/PID namespaceを使用します。ディストリビューションやホストのセキュリティ設定が非特権user namespaceを無効にしている場合、サーバーの起動前に管理者によるポリシー設定が必要になることがあります。
 
 ### Windows
 
@@ -153,7 +153,7 @@ TLSダウンロードでca_bundle_pathを指定する場合、証明書バンド
 ## パスとセキュリティ
 
 - MCPパスは /docs/notes.md のように / から始めます。ネイティブの絶対パス、UNCパス、ドライブ文字形式、ルート外へ抜けるパスはファイル操作に使えません。
-- Linuxではuser/mount namespaceへ入り、選択したディレクトリをプロセスのrootにします。
+- Linuxではuser/mount/PID namespaceへ入り、選択したディレクトリをプロセスのrootにします。サーバーのPID名前空間内のプロセスを調べるため、`/proc` にprocfsを読み取り専用でマウントします。マウント先がなければ、選択したrootに `proc` ディレクトリを作成します。
 - Windowsでは選択したルートと実行ファイル配置先へアクセスできるAppContainer child processを起動します。ルート固有のAppContainer profileに追加されるACLエントリーは、サーバー終了後も残ります。
 - Windowsのrootはローカルドライブ上に置いてください。ネットワーク共有とネットワークドライブは非対応です。
 - download_fileには外部へのインターネット接続が必要です。Windows AppContainerにはこのツール用のoutbound Internet capabilityを付与します。

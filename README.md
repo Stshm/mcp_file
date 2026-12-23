@@ -14,7 +14,7 @@ The server presents paths as slash-separated MCP paths such as /docs/notes.md on
 - Add, query, and remove tags stored in a JSON file.
 - Download a URL to a file inside the root directory.
 - Run a command with a timeout and bounded output.
-- Use a Linux user and mount namespace sandbox, or a Windows AppContainer child process.
+- Use a Linux user, mount, and PID namespace sandbox, or a Windows AppContainer child process.
 
 Available MCP tools:
 
@@ -50,7 +50,7 @@ Build from the repository root:
 
 The executable is mcpsv_file.
 
-Linux sandbox startup uses unprivileged user and mount namespaces. Some distributions or host security policies disable unprivileged user namespaces; the host administrator may need to configure an appropriate policy before the server can start.
+Linux sandbox startup uses unprivileged user, mount, and PID namespaces. Some distributions or host security policies disable unprivileged user namespaces; the host administrator may need to configure an appropriate policy before the server can start.
 
 ### Windows
 
@@ -153,7 +153,7 @@ For TLS downloads, ca_bundle_path must point to a certificate bundle available i
 ## Path and security model
 
 - Use MCP paths beginning with /, for example /docs/notes.md. Native absolute paths, UNC paths, drive-letter paths, and paths that escape the root are not accepted as file paths.
-- On Linux, the server enters a user and mount namespace and pivots the process root to the selected directory.
+- On Linux, the server uses user, mount, and PID namespaces and pivots the process root to the selected directory. It mounts a read-only procfs at `/proc` for debugging processes in the server’s PID namespace. If `/proc` is absent, the server creates the mount-point directory in the selected root.
 - On Windows, the server launches an AppContainer child with access to the selected root and the executable directory. The ACL entries granted to the root-specific AppContainer profile persist after the server exits.
 - Windows roots must be on a local drive. Network shares and mapped network drives are unsupported.
 - download_file requires outbound Internet access. The Windows AppContainer includes the outbound Internet capability for this tool.

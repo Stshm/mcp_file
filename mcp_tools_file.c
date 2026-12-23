@@ -2,6 +2,61 @@
 #include <stdarg.h>
 
 
+#ifdef __linux__
+#include <linux/magic.h>
+#include <sys/vfs.h>
+
+static char *read_proc_file(FILE *fp, size_t *length, json_object *id) {
+    size_t limit = g_max_read_file_size < SIZE_MAX
+        ? (size_t)g_max_read_file_size : SIZE_MAX - 1;
+    size_t capacity = 0;
+    char *content = NULL;
+    const char *error = "Failed while reading file";
+
+    /* Procfs files can report zero size and reject SEEK_END. Read one byte
+     * beyond the limit to distinguish an exact fit from an oversized file. */
+    for (;;) {
+        if (*length == capacity) {
+            int next = fgetc(fp);
+            if (next == EOF) {
+                if (ferror(fp)) break;
+                if (!content) content = malloc(1);
+                if (!content) {
+                    error = "Memory allocation failed";
+                    break;
+                }
+                content[*length] = '\0';
+                return content;
+            }
+            if (capacity == limit) {
+                error = "File size exceeds configured read limit";
+                break;
+            }
+            if (capacity == 0) capacity = limit < 4096 ? limit : 4096;
+            else if (capacity <= limit / 2) capacity *= 2;
+            else capacity = limit;
+            char *grown = realloc(content, capacity + 1);
+            if (!grown) {
+                error = "Memory allocation failed";
+                break;
+            }
+            content = grown;
+            content[(*length)++] = (char)next;
+        }
+        *length += fread(content + *length, 1, capacity - *length, fp);
+        if (ferror(fp)) break;
+        if (feof(fp)) {
+            content[*length] = '\0';
+            return content;
+        }
+    }
+
+    free(content);
+    send_json_rpc_error(id, -32603, error);
+    return NULL;
+}
+#endif
+
 // read_file: ファイル内容取得（行数指定による部分的読み出し対応）
 json_object* handle_read_file(json_object *params, json_object *id) {
     const char *path = json_object_get_string(json_object_object_get(params, "path"));
@@ -56,46 +111,60 @@ json_object* handle_read_file(json_object *params, json_object *id) {
         return NULL;
     }
     
-    if (fseek(fp, 0, SEEK_END) != 0) {
-        fclose(fp);
-        send_json_rpc_error(id, -32603, "Cannot determine file size");
-        return NULL;
+    char *content;
+    size_t bytes_read = 0;
+#ifdef __linux__
+    struct statfs filesystem;
+    if (fstatfs(fileno(fp), &filesystem) == 0 && filesystem.f_type == PROC_SUPER_MAGIC) {
+        content = read_proc_file(fp, &bytes_read, id);
+        if (!content) {
+            fclose(fp);
+            return NULL;
+        }
+    } else
+#endif
+    {
+        if (fseek(fp, 0, SEEK_END) != 0) {
+            fclose(fp);
+            send_json_rpc_error(id, -32603, "Cannot determine file size");
+            return NULL;
+        }
+        long size = ftell(fp);
+        if (size < 0 || fseek(fp, 0, SEEK_SET) != 0) {
+            fclose(fp);
+            send_json_rpc_error(id, -32603, "Cannot determine file size");
+            return NULL;
+        }
+        if ((uint64_t)size > g_max_read_file_size) {
+            char msg[192];
+            snprintf(msg, sizeof(msg), "File size exceeds configured read limit: %ld > %llu bytes",
+                     size, (unsigned long long)g_max_read_file_size);
+            fclose(fp);
+            send_json_rpc_error(id, -32603, msg);
+            return NULL;
+        }
+        if ((uint64_t)size > SIZE_MAX - 1) {
+            fclose(fp);
+            send_json_rpc_error(id, -32603, "File is too large to read");
+            return NULL;
+        }
+
+        content = malloc(size + 1);
+        if (!content) {
+            fclose(fp);
+            send_json_rpc_error(id, -32603, "Memory allocation failed");
+            return NULL;
+        }
+
+        bytes_read = fread(content, 1, (size_t)size, fp);
+        if (bytes_read != (size_t)size || ferror(fp)) {
+            free(content);
+            fclose(fp);
+            send_json_rpc_error(id, -32603, "Failed while reading file");
+            return NULL;
+        }
+        content[size] = '\0';
     }
-    long size = ftell(fp);
-    if (size < 0 || fseek(fp, 0, SEEK_SET) != 0) {
-        fclose(fp);
-        send_json_rpc_error(id, -32603, "Cannot determine file size");
-        return NULL;
-    }
-    if ((uint64_t)size > g_max_read_file_size) {
-        char msg[192];
-        snprintf(msg, sizeof(msg), "File size exceeds configured read limit: %ld > %llu bytes",
-                 size, (unsigned long long)g_max_read_file_size);
-        fclose(fp);
-        send_json_rpc_error(id, -32603, msg);
-        return NULL;
-    }
-    if ((uint64_t)size > SIZE_MAX - 1) {
-        fclose(fp);
-        send_json_rpc_error(id, -32603, "File is too large to read");
-        return NULL;
-    }
-    
-    char *content = malloc(size + 1);
-    if (!content) {
-        fclose(fp);
-        send_json_rpc_error(id, -32603, "Memory allocation failed");
-        return NULL;
-    }
-    
-    size_t bytes_read = fread(content, 1, (size_t)size, fp);
-    if (bytes_read != (size_t)size || ferror(fp)) {
-        free(content);
-        fclose(fp);
-        send_json_rpc_error(id, -32603, "Failed while reading file");
-        return NULL;
-    }
-    content[size] = '\0';
     fclose(fp);
 
     // ファイルタイプ判定（determine_file_type関数を使用）
@@ -270,7 +339,7 @@ json_object* handle_read_file(json_object *params, json_object *id) {
     } else {
         // イメージやオーディオの場合（Base64エンコード）
         // 行数指定はテキストファイルのみ有効なので、バイナリファイルでは無視
-        char *base64_data = malloc(size * 4 / 3 + 4); // Base64 size estimation
+        char *base64_data = malloc(bytes_read * 4 / 3 + 4); // Base64 size estimation
         if (!base64_data) {
             free(content);
             send_json_rpc_error(id, -32603, "Memory allocation failed for base64");
@@ -297,7 +366,7 @@ json_object* handle_read_file(json_object *params, json_object *id) {
             json_object_object_add(file_obj, "type", json_object_new_string("text"));
         }
 
-        base64_encode((const char*)content, size, base64_data);
+        base64_encode((const char*)content, bytes_read, base64_data);
         
         if (is_media) {
             json_object_object_add(file_obj, "data", json_object_new_string(base64_data));
