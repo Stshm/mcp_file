@@ -92,6 +92,10 @@ The Windows target is x64 and requires Windows 10 or later. Keep mcpsv_file.exe 
 
 UNC paths and mapped network drives are not supported as the sandbox root.
 
+## Usage
+
+[User Guide](docs/usage.en.md)
+
 ## Run
 
 Choose a directory the server is allowed to access:

@@ -92,6 +92,10 @@ Windows版はx64、Windows 10以降が対象です。mcpsv_file.exeと以下のM
 
 UNCパスとネットワークドライブはsandbox rootとして使えません。
 
+## 使い方
+
+[ユーザーガイド](docs/usage.ja.md)
+
 ## 起動
 
 サーバーにアクセスさせるディレクトリを指定して起動します。
